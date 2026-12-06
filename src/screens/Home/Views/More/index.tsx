@@ -10,6 +10,7 @@ import { getPlayerCacheDir } from '@/core/cache'
 import { privateStorageDirectoryPath } from '@/utils/fs'
 import settingState from '@/store/setting/state'
 import SourceHealth from '../Setting/settings/Other/SourceHealth'
+import ListenDataIO from './components/ListenDataIO'
 import { initListenStats, getTopSongs, getTopSingers, getTopAlbums, getListenSummary, clearListenStats, formatDuration, getDailySeries, getDayDetail, getDailySummary, formatDayShort, formatDayWeek, type RankItem, type DayPoint } from '@/core/stats/listenStats'
 import { version } from '../../../../../package.json'
 
@@ -200,6 +201,7 @@ const DailyView = memo(() => {
         <Button onPress={() => { load(range) }}><Text size={12} color={theme['c-350']}>刷新</Text></Button>
         <Text size={11} color={theme['c-400']}>近 {range} 天共 {formatDuration(rangeTotal)}</Text>
       </View>
+      <ListenDataIO />
       {rangeTotal > 0
         ? (
           <View style={[styles.chart, { height: CHART_HEIGHT + 22 }]}>

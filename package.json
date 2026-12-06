@@ -1,7 +1,7 @@
 {
   "name": "ALXMusic",
-  "version": "1.9.32-alx",
-  "versionCode": 10950,
+  "version": "1.9.33-alx",
+  "versionCode": 10951,
   "private": true,
   "scripts": {
     "dev": "react-native run-android --active-arch-only",

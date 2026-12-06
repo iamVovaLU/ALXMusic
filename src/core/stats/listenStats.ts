@@ -339,6 +339,156 @@ export const getDailySummary = () => {
   return { today: series30[series30.length - 1]?.seconds ?? 0, week, month }
 }
 
+// ---------------------------------------------------------------------------
+// 导入 / 导出
+// ---------------------------------------------------------------------------
+
+export const LISTEN_STATS_EXPORT_VERSION = 1
+
+export interface ListenStatsExport {
+  type: 'alx_listen_stats'
+  version: number
+  exportedAt: string
+  appVersion?: string
+  songs: SongStat[]
+  daily: Record<string, DayStat>
+}
+
+/** 导出当前全部听歌统计(歌曲累计 + 每日明细) */
+export const exportListenStats = (appVersion?: string): ListenStatsExport => {
+  return {
+    type: 'alx_listen_stats',
+    version: LISTEN_STATS_EXPORT_VERSION,
+    exportedAt: new Date().toISOString(),
+    appVersion,
+    songs: [...stats.values()].map(item => ({ ...item })),
+    daily: JSON.parse(JSON.stringify(daily)) as Record<string, DayStat>,
+  }
+}
+
+/**
+ * 导出为 CSV(便于 Excel/Pandas/AI 分析)
+ * 三张表拼在一个文件里, 用空行 + # 注释行分段:
+ *   #songs     每首歌累计
+ *   #daily     每日总时长
+ *   #day_songs 每日单曲明细(只含还留着的明细)
+ */
+export const exportListenStatsCsv = (): string => {
+  const esc = (value: unknown) => {
+    const text = String(value ?? '')
+    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+  }
+  const lines: string[] = []
+
+  lines.push('#ALX Music listen stats CSV')
+  lines.push(`#exported_at,${esc(new Date().toISOString())}`)
+  lines.push('')
+
+  lines.push('#songs')
+  lines.push('id,name,singer,album,seconds,lastAt,lastAtTime')
+  for (const item of [...stats.values()].sort((a, b) => b.seconds - a.seconds)) {
+    lines.push([
+      esc(item.id),
+      esc(item.name),
+      esc(item.singer),
+      esc(item.album),
+      Math.round(item.seconds),
+      item.lastAt,
+      esc(new Date(item.lastAt).toISOString()),
+    ].join(','))
+  }
+  lines.push('')
+
+  const days = Object.keys(daily).sort()
+  lines.push('#daily')
+  lines.push('date,seconds,minutes')
+  for (const key of days) {
+    const seconds = Math.round(daily[key]?.t ?? 0)
+    lines.push([key, seconds, (seconds / 60).toFixed(1)].join(','))
+  }
+  lines.push('')
+
+  lines.push('#day_songs')
+  lines.push('date,id,name,singer,album,seconds')
+  for (const key of days) {
+    const songs = daily[key]?.songs
+    if (!songs) continue
+    for (const id of Object.keys(songs)) {
+      const seconds = Math.round(songs[id])
+      if (seconds <= 0) continue
+      const info = stats.get(id)
+      lines.push([
+        key,
+        esc(id),
+        esc(info?.name ?? ''),
+        esc(info?.singer ?? ''),
+        esc(info?.album ?? ''),
+        seconds,
+      ].join(','))
+    }
+  }
+  lines.push('')
+  return lines.join('\n')
+}
+
+export interface ImportListenStatsResult {
+  songs: number
+  days: number
+}
+
+/**
+ * 导入听歌统计(只接受本应用导出的 JSON)
+ * 注意: 是"覆盖"而不是合并, 因为同一个 id 的累计时长没法合理的手工相加
+ */
+export const importListenStats = async(raw: unknown): Promise<ImportListenStatsResult> => {
+  if (!raw || typeof raw != 'object') throw new Error('文件内容不是有效的对象')
+  const data = raw as Partial<ListenStatsExport>
+  if (data.type !== 'alx_listen_stats') throw new Error('这不是 ALX Music 的听歌统计文件')
+  if (!Array.isArray(data.songs)) throw new Error('缺少 songs 字段, 文件可能损坏')
+  if (!data.daily || typeof data.daily != 'object') throw new Error('缺少 daily 字段, 文件可能损坏')
+
+  const nextStats = new Map<string, SongStat>()
+  for (const item of data.songs) {
+    if (!item || typeof item.id != 'string' || !item.id) continue
+    nextStats.set(item.id, {
+      id: item.id,
+      name: String(item.name ?? ''),
+      singer: String(item.singer ?? ''),
+      album: String(item.album ?? ''),
+      seconds: Math.max(0, Number(item.seconds) || 0),
+      lastAt: Math.max(0, Number(item.lastAt) || 0),
+    })
+  }
+
+  const nextDaily: Record<string, DayStat> = {}
+  let dayCount = 0
+  for (const key of Object.keys(data.daily)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) continue
+    const day = data.daily[key]
+    if (!day || typeof day.t != 'number' || !isFinite(day.t)) continue
+    const songs: Record<string, number> = {}
+    if (day.songs && typeof day.songs == 'object') {
+      for (const id of Object.keys(day.songs)) {
+        const value = Number(day.songs[id])
+        if (isFinite(value) && value > 0) songs[id] = value
+      }
+    }
+    nextDaily[key] = { t: Math.max(0, day.t), songs: Object.keys(songs).length ? songs : undefined }
+    dayCount++
+  }
+
+  if (!nextStats.size && !dayCount) throw new Error('文件里没有任何听歌记录')
+
+  stats.clear()
+  for (const [id, item] of nextStats) stats.set(id, item)
+  for (const key of Object.keys(daily)) delete daily[key]
+  for (const key of Object.keys(nextDaily)) daily[key] = nextDaily[key]
+
+  pruneDaily()
+  await saveData(STORAGE_KEY, { songs: [...stats.values()], daily })
+  return { songs: nextStats.size, days: dayCount }
+}
+
 /** 日期 key -> 月-日 */
 export const formatDayShort = (date: string) => date.slice(5)
 
